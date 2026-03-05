@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bellman-Ford — Notebook Dry Run</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;700&family=Unbounded:wght@400;700;900&display=swap');
+
+:root {
+  --bg: #08080f;
+  --surface: #0f0f1a;
+  --card: #14142a;
+  --border: #1f1f3f;
+  --accent: #7c3aed;
+  --glow: rgba(124,58,237,0.35);
+  --hot: #f59e0b;
+  --hot-glow: rgba(245,158,11,0.3);
+  --cool: #10b981;
+  --cool-glow: rgba(16,185,129,0.3);
+  --neg: #ef4444;
+  --neg-glow: rgba(239,68,68,0.3);
+  --text: #f1f5f9;
+  --muted: #475569;
+  --dim: #1e1e38;
+}
+
+*, *::before, *::after { margin:0; padding:0; box-sizing:border-box; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Fira Code', monospace;
+  height: 100vh; overflow: hidden;
+  display: flex; flex-direction: column;
+}
+
+/* scanline overlay */
+body::after {
+  content:''; position:fixed; inset:0; pointer-events:none; z-index:999;
+  background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.03) 2px, rgba(0,0,0,0.03) 4px);
+}
+
+/* ── HEADER ── */
+.hdr {
+  display:flex; align-items:center; justify-content:space-between;
+  padding: 0.9rem 2rem;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(90deg, rgba(124,58,237,0.08), transparent 60%);
+  flex-shrink:0;
+  animation: slideIn 0.5s ease;
+}
+@keyframes slideIn { from{opacity:0;transform:translateY(-12px)} to{opacity:1;transform:translateY(0)} }
+
+.hdr-left h1 {
+  font-family:'Unbounded', sans-serif;
+  font-size:1.1rem; font-weight:900; letter-spacing:0.05em;
+  color: var(--accent);
+  text-shadow: 0 0 20px var(--glow);
+}
+.hdr-left p { font-size:0.58rem; color:var(--muted); margin-top:2px; letter-spacing:0.15em; text-transform:uppercase; }
+
+.hdr-right { display:flex; gap:0.5rem; align-items:center; }
+
+.pill {
+  font-size:0.58rem; padding:0.3rem 0.7rem; letter-spacing:0.1em; text-transform:uppercase;
+  border:1px solid var(--border); color:var(--muted); background:var(--card);
+}
+.pill.active { border-color:var(--cool); color:var(--cool); background:rgba(16,185,129,0.07); }
+.pill.warn { border-color:var(--neg); color:var(--neg); background:rgba(239,68,68,0.07); animation:blink 0.8s step-end infinite; }
+@keyframes blink { 50%{opacity:0.4} }
+
+/* ── MAIN GRID ── */
+.grid {
+  flex:1; display:grid;
+  grid-template-columns: 260px 1fr 280px;
+  overflow: hidden;
+}
+
+/* ── CODE PANEL ── */
+.code-panel {
+  border-right:1px solid var(--border);
+  overflow-y:auto; overflow-x:hidden;
+  background: var(--surface);
+  padding: 1rem 0;
+}
+.code-panel::-webkit-scrollbar { width:3px; }
+.code-panel::-webkit-scrollbar-thumb { background:var(--border); }
+
+.code-line {
+  display:flex; align-items:flex-start;
+  padding:0.15rem 1rem 0.15rem 0.5rem;
+  font-size:0.62rem; line-height:1.7;
+  transition:background 0.25s;
+  gap:0.5rem;
+}
+.code-line .ln { color:var(--muted); min-width:20px; text-align:right; user-select:none; margin-top:1px; }
+.code-line .src { color:#94a3b8; white-space:pre; }
+.code-line.active { background:rgba(124,58,237,0.15); }
+.code-line.active .src { color:var(--text); }
+.active-marker { width:3px; background:var(--accent); flex-shrink:0; border-radius:2px; min-height:1.1rem; box-shadow:0 0 6px var(--glow); }
+.inactive-marker { width:3px; flex-shrink:0; }
+
+/* syntax coloring */
+.kw { color:#c084fc; }
+.fn { color:#60a5fa; }
+.str { color:#34d399; }
+.num { color:#fb923c; }
+.cm { color:#475569; font-style:italic; }
+.op { color:#e2e8f0; }
+
+/* ── GRAPH PANEL ── */
+.graph-panel {
+  display:flex; flex-direction:column;
+  overflow:hidden;
+}
+
+.graph-wrap {
+  flex:1; position:relative;
+}
+
+svg#ng {
+  width:100%; height:100%;
+  background: radial-gradient(ellipse at 50% 45%, #110d22 0%, var(--bg) 65%);
+}
+
+.controls {
+  padding:0.75rem 1.5rem;
+  border-top:1px solid var(--border);
+  display:flex; align-items:center; gap:0.6rem;
+  background:var(--surface);
+  flex-shrink:0;
+}
+
+button {
+  font-family:'Fira Code', monospace;
+  font-size:0.6rem; font-weight:700; letter-spacing:0.1em; text-transform:uppercase;
+  padding:0.5rem 0.9rem; border:1px solid var(--border);
+  background:var(--card); color:var(--text); cursor:pointer;
+  transition:all 0.18s;
+}
+button:hover:not(:disabled) { border-color:var(--accent); color:var(--accent); box-shadow:0 0 12px var(--glow); }
+button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+button.primary:hover:not(:disabled) { box-shadow:0 0 20px var(--glow); }
+button:disabled { opacity:0.3; cursor:not-allowed; }
+
+.spd { display:flex; align-items:center; gap:0.5rem; margin-left:auto; }
+.spd label { font-size:0.58rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.1em; }
+input[type=range] { accent-color:var(--accent); width:75px; }
+
+.iter-badge {
+  font-size:0.6rem; color:var(--muted);
+  display:flex; align-items:center; gap:0.4rem;
+}
+.iter-badge .val { color:var(--accent); font-weight:700; }
+
+/* ── RIGHT PANEL ── */
+.right-panel {
+  border-left:1px solid var(--border);
+  display:flex; flex-direction:column;
+  overflow:hidden;
+}
+
+.rp-section {
+  flex:1; display:flex; flex-direction:column;
+  overflow:hidden;
+  border-bottom:1px solid var(--border);
+}
+.rp-section:last-child { border-bottom:none; }
+
+.rp-title {
+  font-size:0.57rem; color:var(--accent); text-transform:uppercase; letter-spacing:0.18em;
+  padding:0.6rem 1rem 0.4rem;
+  border-bottom:1px solid var(--border);
+  flex-shrink:0;
+  display:flex; align-items:center; gap:0.5rem;
+}
+.rp-title::after { content:''; flex:1; height:1px; background:linear-gradient(90deg, var(--accent), transparent); opacity:0.3; }
+
+/* Distance table */
+.dist-table { overflow-y:auto; flex:1; }
+.dist-table::-webkit-scrollbar { width:3px; }
+.dist-table::-webkit-scrollbar-thumb { background:var(--border); }
+
+table { width:100%; border-collapse:collapse; }
+th {
+  font-size:0.55rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.12em;
+  padding:0.35rem 0.75rem; border-bottom:1px solid var(--border);
+  font-weight:400; position:sticky; top:0; background:var(--surface); z-index:1;
+}
+td { font-size:0.65rem; padding:0.3rem 0.75rem; border-bottom:1px solid rgba(255,255,255,0.025); }
+tr.row-upd td { background:rgba(245,158,11,0.08); color:var(--hot); }
+tr.row-done td { background:rgba(16,185,129,0.07); color:var(--cool); }
+tr.row-src td { color:var(--accent3); }
+td.inf-val { color:var(--muted); }
+
+/* Console output */
+.console { overflow-y:auto; flex:1; padding:0.5rem 1rem; }
+.console::-webkit-scrollbar { width:3px; }
+.console::-webkit-scrollbar-thumb { background:var(--border); }
+
+.c-line {
+  font-size:0.6rem; line-height:1.9; color:var(--muted);
+  animation: cIn 0.25s ease;
+}
+@keyframes cIn { from{opacity:0;transform:translateX(6px)} to{opacity:1;transform:translateX(0)} }
+.c-line.iter-hdr { color:var(--accent); margin-top:0.4rem; font-weight:700; }
+.c-line.relaxed { color:var(--hot); }
+.c-line.final { color:var(--cool); }
+.c-line.neg { color:var(--neg); font-weight:700; }
+.c-line.prompt::before { content:'>>> '; color:var(--accent); }
+
+/* SVG */
+.e-line { stroke:var(--dim); stroke-width:2; transition:stroke 0.35s, stroke-width 0.35s; }
+.e-line.checking { stroke:var(--muted); stroke-width:2.5; stroke-dasharray:5,3; }
+.e-line.relaxing { stroke:var(--hot); stroke-width:3.5; }
+.e-line.neg-e { stroke:var(--neg); stroke-width:3; stroke-dasharray:6,3; }
+.e-line.neg-weight { stroke: #7c3aed; }
+
+.ew { fill:var(--muted); font-family:'Fira Code',monospace; font-size:10px; }
+.ew.neg-w { fill:var(--neg); font-weight:700; }
+
+.nc { transition:fill 0.35s, stroke 0.35s, filter 0.35s; }
+.nc.st-unvisited { fill:#0d0d20; stroke:#2a2a50; stroke-width:2; }
+.nc.st-checking  { fill:#1a1020; stroke:var(--muted); stroke-width:2; }
+.nc.st-relaxed   { fill:#1f1505; stroke:var(--hot); stroke-width:2.5; filter:drop-shadow(0 0 7px var(--hot-glow)); }
+.nc.st-settled   { fill:#051410; stroke:var(--cool); stroke-width:2; }
+.nc.st-neg       { fill:#1f0505; stroke:var(--neg); stroke-width:2.5; filter:drop-shadow(0 0 9px var(--neg-glow)); }
+.nc.st-source    { stroke:var(--accent) !important; stroke-width:3 !important; filter:drop-shadow(0 0 8px var(--glow)) !important; }
+
+.nl { fill:var(--text); font-family:'Unbounded',sans-serif; font-size:12px; font-weight:700; text-anchor:middle; dominant-baseline:central; pointer-events:none; }
+.nd { font-family:'Fira Code',monospace; font-size:8.5px; text-anchor:middle; pointer-events:none; font-weight:500; }
+</style>
+</head>
+<body>
+
+<div class="hdr">
+  <div class="hdr-left">
+    <h1>BELLMAN-FORD</h1>
+    <p>Notebook Dry Run · 5 nodes · 10 directed edges · negative weights</p>
+  </div>
+  <div class="hdr-right">
+    <div class="pill" id="cycleStatus">Checking…</div>
+    <div class="pill">O(V × E)</div>
+  </div>
+</div>
+
+<div class="grid">
+
+  <!-- CODE PANEL -->
+  <div class="code-panel" id="codePanel"></div>
+
+  <!-- GRAPH + CONTROLS -->
+  <div class="graph-panel">
+    <div class="graph-wrap">
+      <svg id="ng"></svg>
+    </div>
+    <div class="controls">
+      <button class="primary" id="btnRun">▶ Run</button>
+      <button id="btnStep">Step</button>
+      <button id="btnPause" disabled>⏸</button>
+      <button id="btnReset">↺ Reset</button>
+      <div class="iter-badge">Iter <span class="val" id="iterVal">—</span></div>
+      <div class="spd">
+        <label>Spd</label>
+        <input type="range" id="spd" min="150" max="2200" value="900">
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT PANEL -->
+  <div class="right-panel">
+    <div class="rp-section" style="max-height:55%">
+      <div class="rp-title">Distance Table</div>
+      <div class="dist-table">
+        <table><thead><tr><th>Node</th><th>Dist</th><th>Prev</th><th>State</th></tr></thead>
+        <tbody id="distTbody"></tbody></table>
+      </div>
+    </div>
+    <div class="rp-section">
+      <div class="rp-title">Console Output</div>
+      <div class="console" id="console"></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+const VERTICES = ['A','B','C','D','E'];
+const EDGES = [
+  ['A','B',6], ['A','D',7], ['B','C',5], ['B','D',8], ['B','E',-4],
+  ['C','B',-2], ['D','C',-3], ['D','E',9], ['E','A',2], ['E','C',7]
+];
+const SOURCE = 'A';
+
+const NODE_POS_PCT = {
+  A: {x:0.5,  y:0.12},
+  B: {x:0.82, y:0.42},
+  C: {x:0.68, y:0.85},
+  D: {x:0.32, y:0.85},
+  E: {x:0.18, y:0.42},
+};
+
+const CODE = [
+  {t:'cm', s:'# Bellman-Ford Algorithm'},
+  {t:'', s:''},
+  {t:'kw', s:'def <fn>bellman_ford</fn>(vertices, edges, source):'},
+  {t:'cm', s:'  # Step 1: Initialize distances'},
+  {t:'', s:'  dist = {v: <num>float</num>(<str>\'inf\'</str>) <kw>for</kw> v <kw>in</kw> vertices}'},
+  {t:'', s:'  dist[source] = <num>0</num>'},
+  {t:'', s:''},
+  {t:'cm', s:'  # Step 2: Relax edges |V|-1 times'},
+  {t:'', s:'  <kw>for</kw> i <kw>in</kw> <fn>range</fn>(<fn>len</fn>(vertices) - <num>1</num>):'},
+  {t:'', s:'    <fn>print</fn>(<str>f"Iteration {i+1}"</str>)'},
+  {t:'', s:''},
+  {t:'', s:'    <kw>for</kw> u, v, w <kw>in</kw> edges:'},
+  {t:'', s:'      <kw>if</kw> dist[u] != <fn>float</fn>(<str>\'inf\'</str>) <kw>and</kw>'},
+  {t:'', s:'         dist[u] + w < dist[v]:'},
+  {t:'', s:'        dist[v] = dist[u] + w  <cm># relax</cm>'},
+  {t:'', s:''},
+  {t:'', s:'    <kw>for</kw> node <kw>in</kw> vertices: <fn>print</fn>(dist)'},
+  {t:'', s:''},
+  {t:'cm', s:'  # Step 3: Negative cycle check'},
+  {t:'', s:'  <kw>for</kw> u, v, w <kw>in</kw> edges:'},
+  {t:'', s:'    <kw>if</kw> dist[u] + w < dist[v]:'},
+  {t:'', s:'      <fn>print</fn>(<str>"Negative Cycle!"</str>)'},
+  {t:'', s:'      <kw>return</kw>'},
+  {t:'', s:''},
+  {t:'', s:'  <fn>print</fn>(<str>"Final Distances:"</str>)'},
+];
+
+const codePanel = document.getElementById('codePanel');
+CODE.forEach((line, i) => {
+  const div = document.createElement('div');
+  div.className = 'code-line';
+  div.id = `cl-${i}`;
+  div.innerHTML = `<span class="inactive-marker" id="cm-${i}"></span><span class="ln">${i+1}</span><span class="src">${line.s}</span>`;
+  codePanel.appendChild(div);
+});
+
+function highlightLine(idx) {
+  document.querySelectorAll('.code-line').forEach((el,i) => {
+    el.classList.toggle('active', i===idx);
+    const m = document.getElementById(`cm-${i}`);
+    m.className = i===idx ? 'active-marker' : 'inactive-marker';
+  });
+  const el = document.getElementById(`cl-${idx}`);
+  if (el) el.scrollIntoView({block:'nearest', behavior:'smooth'});
+}
+
+function* bfGenerator() {
+  const INF = Infinity;
+  const dist = {}; const prev = {};
+  VERTICES.forEach(v => { dist[v]=INF; prev[v]=null; });
+  dist[SOURCE] = 0;
+
+  yield { codeLine:4, type:'init', dist:{...dist}, prev:{...prev}, edge:null, relaxed:[], console:`>>> bellman_ford(vertices, edges, '${SOURCE}')`, iterLabel:'init' };
+  yield { codeLine:5, type:'init', dist:{...dist}, prev:{...prev}, edge:null, relaxed:[], console:`dist initialized: A=0, B=∞, C=∞, D=∞, E=∞`, iterLabel:'init' };
+
+  for (let i=0; i < VERTICES.length-1; i++) {
+    yield { codeLine:8, type:'iter-start', dist:{...dist}, prev:{...prev}, edge:null, relaxed:[], console:`\nIteration ${i+1}`, iterLabel:i+1 };
+
+    for (const [u,v,w] of EDGES) {
+      yield { codeLine:11, type:'check', dist:{...dist}, prev:{...prev}, edge:[u,v,w], relaxed:[], console:`  check ${u}→${v} (w=${w}): dist[${u}]=${dist[u]===INF?'∞':dist[u]} + ${w} vs dist[${v}]=${dist[v]===INF?'∞':dist[v]}`, iterLabel:i+1 };
+
+      if (dist[u] !== INF && dist[u]+w < dist[v]) {
+        const old = dist[v];
+        dist[v] = dist[u]+w; prev[v]=u;
+        yield { codeLine:14, type:'relax', dist:{...dist}, prev:{...prev}, edge:[u,v,w], relaxed:[v], console:`  ✓ relax! dist[${v}] = ${dist[u]-w}+${w} = ${dist[v]} (was ${old===INF?'∞':old})`, iterLabel:i+1 };
+      } else {
+        yield { codeLine:12, type:'no-relax', dist:{...dist}, prev:{...prev}, edge:[u,v,w], relaxed:[], console:null, iterLabel:i+1 };
+      }
+    }
+
+    yield { codeLine:16, type:'iter-end', dist:{...dist}, prev:{...prev}, edge:null, relaxed:[], console: VERTICES.map(n=>`  ${n}: ${dist[n]===INF?'∞':dist[n]}`).join('\n'), iterLabel:i+1 };
+  }
+
+  // neg cycle check
+  let negCycle = false;
+  yield { codeLine:19, type:'neg-check', dist:{...dist}, prev:{...prev}, edge:null, relaxed:[], console:`\n# Checking for negative cycles…`, iterLabel:'chk' };
+  for (const [u,v,w] of EDGES) {
+    if (dist[u] !== INF && dist[u]+w < dist[v]) {
+      negCycle = true;
+      yield { codeLine:21, type:'neg-found', dist:{...dist}, prev:{...prev}, edge:[u,v,w], relaxed:[v], console:`⚠ Negative Weight Cycle detected on ${u}→${v}!`, iterLabel:'NEG' };
+    }
+  }
+
+  if (!negCycle) {
+    yield { codeLine:24, type:'done', dist:{...dist}, prev:{...prev}, edge:null, relaxed:[], console:`\nFinal Distances:\n`+VERTICES.map(n=>`  ${n}: ${dist[n]===INF?'∞':dist[n]}`).join('\n'), iterLabel:'✓' };
+  }
+}
+
+const NS = 'http://www.w3.org/2000/svg';
+let svgPos = {};
+
+function initSVG() {
+  const svg = document.getElementById('ng');
+  svg.innerHTML = '';
+  const W = svg.clientWidth||600, H = svg.clientHeight||380;
+
+  // positions
+  Object.entries(NODE_POS_PCT).forEach(([n,{x,y}]) => { svgPos[n]={x:x*W, y:y*H}; });
+
+  // defs
+  const defs = document.createElementNS(NS,'defs');
+  [['ad','#2a2a50'],['ar','#f59e0b'],['an','#ef4444'],['ac','#7c3aed']].forEach(([id,col])=>{
+    const m=document.createElementNS(NS,'marker');
+    m.setAttribute('id',id); m.setAttribute('markerWidth','8'); m.setAttribute('markerHeight','7');
+    m.setAttribute('refX','7'); m.setAttribute('refY','3'); m.setAttribute('orient','auto');
+    const p=document.createElementNS(NS,'path'); p.setAttribute('d','M0,0 L0,6 L8,3 z'); p.setAttribute('fill',col);
+    m.appendChild(p); defs.appendChild(m);
+  });
+  svg.appendChild(defs);
+
+  // edges
+  EDGES.forEach(([u,v,w]) => {
+    const {x:x1,y:y1}=svgPos[u], {x:x2,y:y2}=svgPos[v];
+    const dx=x2-x1, dy=y2-y1, len=Math.hypot(dx,dy);
+    if(!len) return;
+    const R=22;
+    // slight curve offset to separate parallel edges
+    const perp={x:-dy/len*10, y:dx/len*10};
+    const sx=x1+dx/len*R+perp.x, sy=y1+dy/len*R+perp.y;
+    const ex=x2-dx/len*R+perp.x, ey=y2-dy/len*R+perp.y;
+    const mx=(sx+ex)/2, my=(sy+ey)/2;
+    const lperp={x:-dy/len*14, y:dx/len*14};
+
+    const line=document.createElementNS(NS,'line');
+    line.setAttribute('x1',sx); line.setAttribute('y1',sy);
+    line.setAttribute('x2',ex); line.setAttribute('y2',ey);
+    line.setAttribute('class',`e-line${w<0?' neg-weight':''}`);
+    line.setAttribute('data-eid',`${u}-${v}`);
+    line.setAttribute('marker-end',`url(#${w<0?'ac':'ad'})`);
+    svg.appendChild(line);
+
+    const wt=document.createElementNS(NS,'text');
+    wt.setAttribute('x',mx+lperp.x); wt.setAttribute('y',my+lperp.y);
+    wt.setAttribute('class',`ew${w<0?' neg-w':''}`);
+    wt.setAttribute('text-anchor','middle'); wt.setAttribute('dominant-baseline','central');
+    wt.textContent=w;
+    svg.appendChild(wt);
+  });
+
+  // nodes
+  VERTICES.forEach(n=>{
+    const {x,y}=svgPos[n];
+    const c=document.createElementNS(NS,'circle');
+    c.setAttribute('cx',x); c.setAttribute('cy',y); c.setAttribute('r',22);
+    c.setAttribute('class',`nc st-unvisited${n===SOURCE?' st-source':''}`);
+    c.setAttribute('id',`nc-${n}`);
+
+    const lbl=document.createElementNS(NS,'text');
+    lbl.setAttribute('x',x); lbl.setAttribute('y',y-2);
+    lbl.setAttribute('class','nl'); lbl.textContent=n;
+
+    const dl=document.createElementNS(NS,'text');
+    dl.setAttribute('x',x); dl.setAttribute('y',y+13);
+    dl.setAttribute('class','nd'); dl.setAttribute('id',`nd-${n}`);
+    dl.setAttribute('fill','#7c3aed');
+    dl.textContent=n===SOURCE?'0':'∞';
+
+    svg.appendChild(c); svg.appendChild(lbl); svg.appendChild(dl);
+  });
+}
+
+// ── Apply step ─────────────────────────────────────────────────────────────
+let lastRelaxed=new Set(), settled=new Set();
+
+function applyStep(s) {
+  highlightLine(s.codeLine);
+  document.getElementById('iterVal').textContent = s.iterLabel;
+
+  // edges
+  EDGES.forEach(([u,v])=>{
+    const el=document.getElementById('ng').querySelector(`[data-eid="${u}-${v}"]`);
+    if(!el) return;
+    const w = EDGES.find(e=>e[0]===u&&e[1]===v)?.[2]??0;
+    let cls='e-line'+(w<0?' neg-weight':'');
+    const marker = w<0 ? 'ac' : 'ad';
+    if(s.edge && s.edge[0]===u && s.edge[1]===v) {
+      if(s.type==='relax') { cls+=' relaxing'; el.setAttribute('marker-end','url(#ar)'); }
+      else if(s.type==='neg-found') { cls+=' neg-e'; el.setAttribute('marker-end','url(#an)'); }
+      else { cls+=' checking'; el.setAttribute('marker-end',`url(#${marker})`); }
+    } else { el.setAttribute('marker-end',`url(#${marker})`); }
+    el.setAttribute('class',cls);
+  });
+
+  // nodes
+  if(s.type==='relax') s.relaxed.forEach(n=>lastRelaxed.add(n));
+  if(s.type==='iter-end') { lastRelaxed.forEach(n=>settled.add(n)); lastRelaxed=new Set(); }
+
+  VERTICES.forEach(n=>{
+    const c=document.getElementById(`nc-${n}`);
+    const dl=document.getElementById(`nd-${n}`);
+    if(!c||!dl) return;
+    dl.textContent = s.dist[n]===Infinity?'∞':s.dist[n];
+    let st='st-unvisited';
+    if(s.type==='neg-found' && s.relaxed.includes(n)) st='st-neg';
+    else if(s.edge && (s.edge[0]===n||s.edge[1]===n) && s.type!=='iter-end') st='st-checking';
+    else if(lastRelaxed.has(n)) st='st-relaxed';
+    else if(settled.has(n)||s.dist[n]!==Infinity) st='st-settled';
+    c.setAttribute('class',`nc ${st}${n===SOURCE?' st-source':''}`);
+  });
+
+  // console
+  if(s.console) {
+    const con=document.getElementById('console');
+    s.console.split('\n').forEach(line=>{
+      const d=document.createElement('div');
+      d.className=`c-line${s.type==='iter-start'?' iter-hdr':s.type==='relax'?' relaxed':s.type==='done'?' final':s.type==='neg-found'?' neg':s.type==='init'?' prompt':''}`;
+      d.textContent=line;
+      con.appendChild(d);
+      d.scrollIntoView({block:'nearest',behavior:'smooth'});
+    });
+  }
+
+  // dist table
+  const tbody=document.getElementById('distTbody');
+  tbody.innerHTML='';
+  VERTICES.forEach(n=>{
+    const tr=document.createElement('tr');
+    const d=s.dist[n]===Infinity?'∞':s.dist[n];
+    let state='—', rowCls='';
+    if(s.relaxed.includes(n)) { state='relaxed'; rowCls='row-upd'; }
+    else if(s.dist[n]!==Infinity) { state='settled'; rowCls='row-done'; }
+    if(n===SOURCE) rowCls='row-src';
+    tr.className=rowCls;
+    tr.innerHTML=`<td>${n}</td><td class="${s.dist[n]===Infinity?'inf-val':''}">${d}</td><td>${s.prev[n]||'—'}</td><td>${state}</td>`;
+    tbody.appendChild(tr);
+  });
+
+  // neg cycle badge
+  const badge=document.getElementById('cycleStatus');
+  if(s.type==='neg-found') { badge.textContent='⚠ Neg Cycle'; badge.className='pill warn'; }
+  else if(s.type==='done') { badge.textContent='✓ No Neg Cycle'; badge.className='pill active'; }
+}
+
+// ── Controls ───────────────────────────────────────────────────────────────
+let gen, running, timer;
+
+function reset() {
+  clearTimeout(timer); running=false;
+  gen=null; lastRelaxed=new Set(); settled=new Set();
+  document.getElementById('btnPause').disabled=true;
+  document.getElementById('btnRun').disabled=false;
+  document.getElementById('btnStep').disabled=false;
+  document.getElementById('iterVal').textContent='—';
+  document.getElementById('console').innerHTML='';
+  document.getElementById('distTbody').innerHTML='';
+  document.getElementById('cycleStatus').textContent='Checking…';
+  document.getElementById('cycleStatus').className='pill';
+  initSVG(); highlightLine(-1);
+}
+
+function doStep() {
+  if(!gen) gen=bfGenerator();
+  const r=gen.next();
+  if(r.done) return false;
+  applyStep(r.value);
+  return true;
+}
+
+function runAuto() {
+  running=true;
+  document.getElementById('btnPause').disabled=false;
+  document.getElementById('btnRun').disabled=true;
+  const delay=()=>2400-parseInt(document.getElementById('spd').value);
+  function tick(){ if(doStep()){ timer=setTimeout(tick,delay()); } else { running=false; document.getElementById('btnPause').disabled=true; document.getElementById('btnRun').disabled=false; } }
+  tick();
+}
+
+document.getElementById('btnRun').onclick=()=>{ if(!gen||!running) runAuto(); };
+document.getElementById('btnStep').onclick=()=>{ if(running){return;} doStep(); };
+document.getElementById('btnPause').onclick=()=>{ clearTimeout(timer); running=false; document.getElementById('btnPause').disabled=true; document.getElementById('btnRun').disabled=false; };
+document.getElementById('btnReset').onclick=reset;
+document.getElementById('spd').oninput=()=>{ if(running){clearTimeout(timer);runAuto();} };
+
+window.addEventListener('load',()=>setTimeout(reset,100));
+window.addEventListener('resize',()=>{ if(!running) reset(); });
+</script>
+</body>
+</html>
